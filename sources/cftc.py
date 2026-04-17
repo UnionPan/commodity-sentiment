@@ -9,16 +9,24 @@ breaks out:
   - Managed Money (specs / hedge funds)  ← primary sentiment signal
   - Other Reportables
 
-Data is free, no API key required. Published as a ZIP of CSVs at:
-  https://www.cftc.gov/dea/newcot/deahistfo.zip  (historical)
-  https://www.cftc.gov/dea/newcot/f_disagg.txt    (current year, txt/csv)
+Data is free, no API key required. Published as a CSV (no header row) at:
+  https://www.cftc.gov/dea/newcot/f_disagg.txt  (current year, futures only)
+
+Column layout (positional, confirmed from live file):
+  0  : Market and Exchange Name
+  2  : Report Date (YYYY-MM-DD)
+  7  : Open Interest (All)
+  8  : Prod/Merc Long (All)
+  9  : Prod/Merc Short (All)
+  13 : Managed Money Long (All)
+  14 : Managed Money Short (All)
+  15 : Managed Money Spread (All)
 
 The net positioning of Managed Money (long - short) is the standard
 sentiment proxy used in commodity markets.
 """
 
 import io
-import zipfile
 from datetime import datetime, timezone
 
 import pandas as pd
@@ -26,8 +34,7 @@ import requests
 
 from .base import BaseSource, RawSignal
 
-# Commodities we care about: maps CFTC "Market and Exchange Names" substrings
-# to our normalized commodity names
+# Commodities we care about: maps CFTC market name substrings → normalized names
 COMMODITY_MAP: dict[str, str] = {
     "CRUDE OIL": "crude_oil",
     "NATURAL GAS": "natural_gas",
@@ -36,12 +43,21 @@ COMMODITY_MAP: dict[str, str] = {
     "COPPER": "copper",
     "CORN": "corn",
     "WHEAT": "wheat",
-    "SOYBEANS": "soybeans",
+    "SOYBEAN": "soybeans",
     "SUGAR": "sugar",
     "COFFEE": "coffee",
 }
 
 CFTC_DISAGG_URL = "https://www.cftc.gov/dea/newcot/f_disagg.txt"
+
+# Confirmed positional column indices from live file (no header row)
+COL_MARKET   = 0
+COL_DATE     = 2
+COL_OI       = 7
+COL_CM_LONG  = 8
+COL_CM_SHORT = 9
+COL_MM_LONG  = 13
+COL_MM_SHORT = 14
 
 
 class CFTCSource(BaseSource):
@@ -54,37 +70,31 @@ class CFTCSource(BaseSource):
         resp = requests.get(self.url, timeout=30)
         resp.raise_for_status()
 
+        # No header row — read purely positional
         df = pd.read_csv(
             io.StringIO(resp.text),
+            header=None,
             low_memory=False,
         )
 
-        # Normalize column names
-        df.columns = [c.strip() for c in df.columns]
-
         signals = []
         for _, row in df.iterrows():
-            market_name = str(row.get("Market and Exchange Names", "")).upper()
+            market_name = str(row.iloc[COL_MARKET]).upper().strip()
             commodity = self._match_commodity(market_name)
             if commodity is None:
                 continue
 
             # Parse report date
-            report_date_str = str(row.get("As of Date in Form YYYY-MM-DD", ""))
             try:
-                ts = datetime.strptime(report_date_str, "%Y-%m-%d").replace(
-                    tzinfo=timezone.utc
-                )
+                ts = datetime.strptime(
+                    str(row.iloc[COL_DATE]).strip(), "%Y-%m-%d"
+                ).replace(tzinfo=timezone.utc)
             except ValueError:
                 ts = datetime.now(timezone.utc)
 
-            # Core positioning data
-            mm_long = self._safe_int(row.get("M Money Positions Long (All)"))
-            mm_short = self._safe_int(row.get("M Money Positions Short (All)"))
-            mm_net = mm_long - mm_short if (mm_long and mm_short) else None
-
-            comm_long = self._safe_int(row.get("Prod Merc Positions Long (All)"))
-            comm_short = self._safe_int(row.get("Prod Merc Positions Short (All)"))
+            mm_long  = self._safe_int(row.iloc[COL_MM_LONG])
+            mm_short = self._safe_int(row.iloc[COL_MM_SHORT])
+            mm_net   = (mm_long - mm_short) if (mm_long is not None and mm_short is not None) else None
 
             signals.append(
                 RawSignal(
@@ -94,12 +104,12 @@ class CFTCSource(BaseSource):
                     signal_type="positioning",
                     payload={
                         "market_name": market_name,
-                        "managed_money_long": mm_long,
+                        "managed_money_long":  mm_long,
                         "managed_money_short": mm_short,
-                        "managed_money_net": mm_net,
-                        "commercial_long": comm_long,
-                        "commercial_short": comm_short,
-                        "open_interest": self._safe_int(row.get("Open Interest (All)")),
+                        "managed_money_net":   mm_net,
+                        "commercial_long":     self._safe_int(row.iloc[COL_CM_LONG]),
+                        "commercial_short":    self._safe_int(row.iloc[COL_CM_SHORT]),
+                        "open_interest":       self._safe_int(row.iloc[COL_OI]),
                     },
                     tags=["cot", "weekly", "positioning"],
                 )
@@ -116,6 +126,6 @@ class CFTCSource(BaseSource):
     @staticmethod
     def _safe_int(val) -> int | None:
         try:
-            return int(str(val).replace(",", ""))
+            return int(str(val).strip().replace(",", ""))
         except (ValueError, TypeError):
             return None
