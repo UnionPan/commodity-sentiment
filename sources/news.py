@@ -8,6 +8,7 @@ and the raw headline/summary text as payload, ready for FinBERT inference.
 Adding more feeds is trivial — just extend the FEEDS dict.
 """
 
+import re
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import NamedTuple
@@ -47,23 +48,73 @@ FEEDS: list[FeedConfig] = [
     ),
 ]
 
-# Keyword → normalized commodity mapping for rough entity extraction
+# Keyword → normalized commodity mapping for rough entity extraction.
+#
+# Ordering matters: first match wins. Put SPECIFIC keywords before generic
+# ones so e.g. "brent" hits crude_oil_brent before "oil" falls through to
+# crude_oil_wti, and "spring wheat" resolves to wheat_hrs before "wheat"
+# drops to wheat_srw (CBOT Chicago is the default contract for that name).
+#
+# Slugs here must match the canonical slugs emitted by sources/cftc.py and
+# sources/cme.py (FUTURES_MAP) so aggregator buckets line up.
 KEYWORD_COMMODITY_MAP: dict[str, str] = {
-    "crude": "crude_oil",
-    "oil": "crude_oil",
-    "brent": "crude_oil",
-    "wti": "crude_oil",
-    "natural gas": "natural_gas",
-    "lng": "natural_gas",
-    "gold": "gold",
-    "silver": "silver",
-    "copper": "copper",
-    "corn": "corn",
-    "wheat": "wheat",
-    "soy": "soybeans",
-    "soybean": "soybeans",
-    "sugar": "sugar",
-    "coffee": "coffee",
+    # Energy — specific compounds MUST come before generic "oil"
+    # because we match word-bounded keywords in insertion order.
+    "heating oil":              "heating_oil",
+    "distillate":               "heating_oil",
+    "soybean oil":              "soybean_oil",    # anchor before "oil"
+    "soy oil":                  "soybean_oil",
+    "brent":                    "crude_oil_brent",
+    "wti":                      "crude_oil_wti",
+    "west texas intermediate":  "crude_oil_wti",
+    "crude":                    "crude_oil_wti",
+    "oil price":                "crude_oil_wti",
+    "oil":                      "crude_oil_wti",   # generic fallback
+    "gasoline":                 "rbob_gasoline",
+    "rbob":                     "rbob_gasoline",
+    "natural gas":              "natural_gas",
+    "lng":                      "natural_gas",
+    "henry hub":                "natural_gas",
+    # Metals
+    "platinum":                 "platinum",
+    "palladium":                "palladium",
+    "gold":                     "gold",
+    "silver":                   "silver",
+    "copper":                   "copper",
+    # Grains — most specific wheat grade first
+    "hard red winter":          "wheat_hrw",
+    "hrw wheat":                "wheat_hrw",
+    "hard red spring":          "wheat_hrs",
+    "spring wheat":             "wheat_hrs",
+    "soft red winter":          "wheat_srw",
+    "chicago wheat":            "wheat_srw",
+    "wheat":                    "wheat_srw",   # default to CBOT SRW
+    # "soybean oil" / "soy oil" are defined up in Energy (above "oil") so
+    # they resolve correctly with first-match-wins.
+    "soybean meal":             "soybean_meal",
+    "soy meal":                 "soybean_meal",
+    "soybean":                  "soybeans",
+    "soybeans":                 "soybeans",
+    "soy":                      "soybeans",
+    "corn":                     "corn",
+    "maize":                    "corn",
+    "oats":                     "oats",
+    "rice":                     "rough_rice",
+    # Softs
+    "sugar":                    "sugar",
+    "coffee":                   "coffee",
+    "arabica":                  "coffee",
+    "robusta":                  "coffee",
+    "cocoa":                    "cocoa",
+    "cotton":                   "cotton",
+    "orange juice":             "orange_juice",
+    # Livestock
+    "feeder cattle":            "feeder_cattle",
+    "live cattle":              "live_cattle",
+    "lean hogs":                "lean_hogs",
+    # Other
+    "lumber":                   "lumber",
+    "class iii milk":           "milk_cl3",
 }
 
 
@@ -121,10 +172,26 @@ class NewsSource(BaseSource):
         )
 
     def _detect_commodity(self, text: str) -> str | None:
-        for keyword, commodity in KEYWORD_COMMODITY_MAP.items():
-            if keyword in text:
+        """
+        Match keywords with word boundaries (regex \\b) so:
+          - "oil" does NOT match inside "heating oil" or "soybean oil"
+          - "rice" does NOT match inside "prices"
+          - first hit in dict-order still wins
+        Multi-word keys like "natural gas" still work because \\b anchors
+        only at the start and end of the phrase.
+        """
+        for keyword, commodity in self._compiled_patterns:
+            if keyword.search(text):
                 return commodity
         return None
+
+    # Class-level cache of compiled patterns. `_compiled_patterns` is a list
+    # of (compiled_regex, commodity) tuples in KEYWORD_COMMODITY_MAP order,
+    # so first-match-wins is preserved.
+    _compiled_patterns = [
+        (re.compile(rf"\b{re.escape(kw)}\b", re.IGNORECASE), slug)
+        for kw, slug in KEYWORD_COMMODITY_MAP.items()
+    ]
 
     @staticmethod
     def _parse_time(entry) -> datetime:

@@ -1,0 +1,23 @@
+# Keep the build context small and free of secrets.
+.git
+.gitignore
+.DS_Store
+__pycache__
+*.pyc
+*.pyo
+.pytest_cache
+.venv
+venv
+.env
+.env.*
+!.env.example
+*.json
+!requirements.txt
+tests
+conftest.py
+functions
+deploy
+/tmp
+build
+dist
+*.egg-info

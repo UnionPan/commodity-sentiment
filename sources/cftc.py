@@ -34,18 +34,69 @@ import requests
 
 from .base import BaseSource, RawSignal
 
-# Commodities we care about: maps CFTC market name substrings → normalized names
+# Commodities we care about: maps CFTC market name substrings → normalized names.
+#
+# IMPORTANT: ordering matters. _match_commodity returns on the FIRST key whose
+# substring appears in the market name, so more specific keys must come BEFORE
+# their generic forms. Examples:
+#   "SOYBEAN OIL" must be matched before "SOYBEAN"
+#   "WHEAT-HRW" must be matched before any unqualified "WHEAT" entry
+#   "BRENT" disambiguated explicitly so it doesn't fall into "crude_oil" generic.
+#
+# Market-name strings here are the verbatim substrings as they appear in the
+# CFTC f_disagg.txt rows (already uppercased downstream before matching).
 COMMODITY_MAP: dict[str, str] = {
-    "CRUDE OIL": "crude_oil",
-    "NATURAL GAS": "natural_gas",
-    "GOLD": "gold",
-    "SILVER": "silver",
-    "COPPER": "copper",
-    "CORN": "corn",
-    "WHEAT": "wheat",
-    "SOYBEAN": "soybeans",
-    "SUGAR": "sugar",
-    "COFFEE": "coffee",
+    # ── Energy ──────────────────────────────────────────────────────────────
+    "CRUDE OIL, BRENT":           "crude_oil_brent",
+    "BRENT CRUDE":                "crude_oil_brent",
+    "CRUDE OIL, LIGHT SWEET":     "crude_oil_wti",
+    "WTI FINANCIAL":              "crude_oil_wti",
+    "CRUDE OIL":                  "crude_oil_wti",   # generic fallback (legacy alias)
+    "NATURAL GAS":                "natural_gas",
+    "NY HARBOR ULSD":             "heating_oil",
+    "#2 HEATING OIL":             "heating_oil",
+    "RBOB GASOLINE":              "rbob_gasoline",
+    "GASOLINE BLENDSTOCK":        "rbob_gasoline",
+
+    # ── Metals ──────────────────────────────────────────────────────────────
+    "GOLD":                       "gold",
+    "SILVER":                     "silver",
+    "COPPER":                     "copper",
+    "PLATINUM":                   "platinum",
+    "PALLADIUM":                  "palladium",
+
+    # ── Grains (specific wheat / soy variants first) ────────────────────────
+    "WHEAT-SRW":                  "wheat_srw",
+    "WHEAT-HRW":                  "wheat_hrw",
+    "WHEAT-HRSPRING":             "wheat_hrs",
+    "WHEAT":                      "wheat_srw",       # generic fallback
+    "CORN":                       "corn",
+    "SOYBEAN OIL":                "soybean_oil",
+    "SOYBEAN MEAL":               "soybean_meal",
+    "SOYBEANS":                   "soybeans",
+    "SOYBEAN":                    "soybeans",        # singular safety net
+    "OATS":                       "oats",
+    "ROUGH RICE":                 "rough_rice",
+
+    # ── Softs ───────────────────────────────────────────────────────────────
+    "SUGAR NO. 11":               "sugar",
+    "SUGAR":                      "sugar",
+    "COFFEE C":                   "coffee",
+    "COFFEE":                     "coffee",
+    "COCOA":                      "cocoa",
+    "COTTON NO. 2":               "cotton",
+    "COTTON":                     "cotton",
+    "FRZN CONCENTRATED ORANGE":   "orange_juice",
+    "ORANGE JUICE":               "orange_juice",
+
+    # ── Livestock ───────────────────────────────────────────────────────────
+    "LIVE CATTLE":                "live_cattle",
+    "FEEDER CATTLE":              "feeder_cattle",
+    "LEAN HOGS":                  "lean_hogs",
+
+    # ── Other ───────────────────────────────────────────────────────────────
+    "LUMBER":                     "lumber",
+    "MILK":                       "milk_cl3",
 }
 
 CFTC_DISAGG_URL = "https://www.cftc.gov/dea/newcot/f_disagg.txt"

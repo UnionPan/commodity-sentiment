@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 
 import config
 from config import get_logger
-from sources import CFTCSource, NewsSource, CMESource
+from sources import CFTCSource, NewsSource, CMESource, GDELTSource
 from sources.base import RawSignal
 from models.finbert import FinBERTScorer
 from models.aggregator import SentimentAggregator
@@ -33,7 +33,7 @@ def parse_args():
     parser = argparse.ArgumentParser(description="Commodity Sentiment Pipeline")
     parser.add_argument(
         "--source",
-        choices=["cftc", "news", "cme", "all"],
+        choices=["cftc", "news", "cme", "gdelt", "all"],
         default="all",
         help="Which data source(s) to run",
     )
@@ -64,6 +64,10 @@ def collect_signals(source_name: str) -> list[RawSignal]:
     if source_name in ("cme", "all"):
         log.info("── Running CME/yfinance source ──")
         signals += CMESource().run()
+
+    if source_name in ("gdelt", "all"):
+        log.info("── Running GDELT source ──")
+        signals += GDELTSource().run()
 
     return signals
 

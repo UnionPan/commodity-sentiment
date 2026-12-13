@@ -36,6 +36,37 @@ from models.finbert import FinBERTScorer, SentimentResult
 log = get_logger("aggregator")
 
 
+def _score_row(
+    sig: RawSignal,
+    *,
+    text: str | None = None,
+    sentiment_label: str | None = None,
+    sentiment_score: float | None = None,
+    positioning_net: int | None = None,
+    price_momentum: float | None = None,
+) -> dict:
+    """
+    Build a row that matches SENTIMENT_SCORES_SCHEMA exactly.
+
+    We deliberately DO NOT spread `sig.to_dict()` here, because that includes
+    `payload` (JSON) and `tags` (REPEATED STRING), neither of which exists
+    in the sentiment_scores table — they belong in raw_signals. Every field
+    in this dict must be present in SENTIMENT_SCORES_SCHEMA (bigquery_writer).
+    """
+    return {
+        "source":          sig.source,
+        "commodity":       sig.commodity,
+        "timestamp":       sig.timestamp.isoformat(),
+        "signal_type":     sig.signal_type,
+        "text":            text,
+        "sentiment_label": sentiment_label,
+        "sentiment_score": sentiment_score,
+        "positioning_net": positioning_net,
+        "price_momentum":  price_momentum,
+        "composite_score": None,   # back-filled after aggregation
+    }
+
+
 @dataclass
 class CommodityScoreBundle:
     commodity: str
@@ -99,30 +130,62 @@ class SentimentAggregator:
     ) -> CommodityScoreBundle:
         bundle = CommodityScoreBundle(commodity=commodity)
 
-        text_sigs = [s for s in signals if s.signal_type == "text"]
-        pos_sigs = [s for s in signals if s.signal_type == "positioning"]
-        price_sigs = [s for s in signals if s.signal_type == "price"]
+        # "text"          → needs FinBERT inference (RSS feeds, etc.)
+        # "text_scored"   → comes pre-scored from upstream (e.g. GDELT V2Tone),
+        #                   payload contains a 'sentiment_score' in [-1, 1] and
+        #                   ideally an 'n_articles' weight for that bucket.
+        to_score_sigs   = [s for s in signals if s.signal_type == "text"]
+        prescored_sigs  = [s for s in signals if s.signal_type == "text_scored"]
+        pos_sigs        = [s for s in signals if s.signal_type == "positioning"]
+        price_sigs      = [s for s in signals if s.signal_type == "price"]
 
-        # ── Text: batch FinBERT ───────────────────────────────────────────────
-        if text_sigs:
+        # ── Text: batch FinBERT for "text", trust payload for "text_scored" ──
+        scored: list[tuple[RawSignal, SentimentResult, float]] = []  # (sig, result, weight)
+
+        if to_score_sigs:
             texts = [
                 f"{s.payload.get('title', '')}. {s.payload.get('summary', '')}"
-                for s in text_sigs
+                for s in to_score_sigs
             ]
             results: list[SentimentResult] = self.scorer.score_batch(texts)
-            bundle.text_score = sum(r.score for r in results) / len(results)
-            bundle.n_text = len(results)
+            for sig, res in zip(to_score_sigs, results):
+                # RSS items count as 1 article each.
+                scored.append((sig, res, 1.0))
 
-            for sig, res in zip(text_sigs, results):
-                bundle.raw_rows.append({
-                    **sig.to_dict(),
-                    "text": res.text_truncated,
-                    "sentiment_label": res.label,
-                    "sentiment_score": res.score,
-                    "positioning_net": None,
-                    "price_momentum": None,
-                    "composite_score": None,   # filled after aggregation
-                })
+        if prescored_sigs:
+            for sig in prescored_sigs:
+                score = float(sig.payload.get("sentiment_score", 0.0))
+                # Reasonable label from the signed score; thresholds are arbitrary
+                # and only used for human-readable BQ output.
+                if score > 0.05:
+                    label = "positive"
+                elif score < -0.05:
+                    label = "negative"
+                else:
+                    label = "neutral"
+                res = SentimentResult(
+                    label=label,
+                    score=score,
+                    prob_positive=max(score, 0.0),
+                    prob_negative=max(-score, 0.0),
+                    prob_neutral=max(1.0 - abs(score), 0.0),
+                    text_truncated=str(sig.payload.get("summary", ""))[:200],
+                )
+                weight = float(sig.payload.get("n_articles", 1))
+                scored.append((sig, res, weight))
+
+        if scored:
+            total_w = sum(w for _, _, w in scored) or 1.0
+            bundle.text_score = sum(res.score * w for _, res, w in scored) / total_w
+            bundle.n_text = int(round(total_w))
+
+            for sig, res, _ in scored:
+                bundle.raw_rows.append(_score_row(
+                    sig,
+                    text=res.text_truncated,
+                    sentiment_label=res.label,
+                    sentiment_score=res.score,
+                ))
 
         # ── Positioning: CFTC CoT ─────────────────────────────────────────────
         if pos_sigs:
@@ -137,15 +200,11 @@ class SentimentAggregator:
                 bundle.n_positioning = len(nets)
 
                 for sig in pos_sigs:
-                    bundle.raw_rows.append({
-                        **sig.to_dict(),
-                        "text": None,
-                        "sentiment_label": None,
-                        "sentiment_score": None,
-                        "positioning_net": sig.payload.get("managed_money_net"),
-                        "price_momentum": None,
-                        "composite_score": None,
-                    })
+                    net = sig.payload.get("managed_money_net")
+                    bundle.raw_rows.append(_score_row(
+                        sig,
+                        positioning_net=int(net) if net is not None else None,
+                    ))
 
         # ── Price: momentum ───────────────────────────────────────────────────
         if price_sigs:
@@ -160,15 +219,10 @@ class SentimentAggregator:
                 bundle.n_price = len(moms)
 
                 for sig in price_sigs:
-                    bundle.raw_rows.append({
-                        **sig.to_dict(),
-                        "text": None,
-                        "sentiment_label": None,
-                        "sentiment_score": None,
-                        "positioning_net": None,
-                        "price_momentum": sig.payload.get("momentum_5d"),
-                        "composite_score": None,
-                    })
+                    bundle.raw_rows.append(_score_row(
+                        sig,
+                        price_momentum=sig.payload.get("momentum_5d"),
+                    ))
 
         # ── Composite ─────────────────────────────────────────────────────────
         bundle.composite_score = self._compute_composite(bundle)

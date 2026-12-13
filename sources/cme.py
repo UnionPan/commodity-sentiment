@@ -5,15 +5,17 @@ Uses yfinance to pull front-month futures prices and compute derived
 signals: put/call ratio proxy via implied vol (via options chain),
 and basic momentum. No API key needed for yfinance.
 
-Tickers follow Yahoo Finance conventions for futures:
-  CL=F  → WTI Crude Oil
-  GC=F  → Gold
-  SI=F  → Silver
-  HG=F  → Copper
-  NG=F  → Natural Gas
-  ZC=F  → Corn
-  ZW=F  → Wheat
-  ZS=F  → Soybeans
+Yahoo continuous-front-month futures conventions:
+  Energy   : CL=F (WTI), BZ=F (Brent), NG=F (NatGas), HO=F (Heat Oil), RB=F (RBOB)
+  Metals   : GC=F (Gold), SI=F (Silver), HG=F (Copper), PL=F (Platinum), PA=F (Palladium)
+  Grains   : ZC=F (Corn), ZW=F (Wheat-SRW), KE=F (Wheat-HRW), MWE=F (Wheat-HRS),
+             ZS=F (Soybeans), ZL=F (Soy Oil), ZM=F (Soy Meal), ZO=F (Oats), ZR=F (Rice)
+  Softs    : SB=F (Sugar), KC=F (Coffee), CC=F (Cocoa), CT=F (Cotton), OJ=F (FCOJ)
+  Live     : LE=F (Live Cattle), GF=F (Feeder Cattle), HE=F (Lean Hogs)
+  Other    : LBR=F (Lumber)
+
+Commodity slugs MUST line up with the names emitted by sources/cftc.py so the
+aggregator joins them correctly.
 """
 
 from datetime import datetime, timezone
@@ -23,14 +25,45 @@ import yfinance as yf
 from .base import BaseSource, RawSignal
 
 FUTURES_MAP: dict[str, str] = {
-    "CL=F": "crude_oil",
-    "GC=F": "gold",
-    "SI=F": "silver",
-    "HG=F": "copper",
-    "NG=F": "natural_gas",
-    "ZC=F": "corn",
-    "ZW=F": "wheat",
-    "ZS=F": "soybeans",
+    # Energy
+    "CL=F":  "crude_oil_wti",
+    "BZ=F":  "crude_oil_brent",
+    "NG=F":  "natural_gas",
+    "HO=F":  "heating_oil",
+    "RB=F":  "rbob_gasoline",
+
+    # Metals
+    "GC=F":  "gold",
+    "SI=F":  "silver",
+    "HG=F":  "copper",
+    "PL=F":  "platinum",
+    "PA=F":  "palladium",
+
+    # Grains
+    "ZC=F":  "corn",
+    "ZW=F":  "wheat_srw",
+    "KE=F":  "wheat_hrw",
+    "MWE=F": "wheat_hrs",
+    "ZS=F":  "soybeans",
+    "ZL=F":  "soybean_oil",
+    "ZM=F":  "soybean_meal",
+    "ZO=F":  "oats",
+    "ZR=F":  "rough_rice",
+
+    # Softs
+    "SB=F":  "sugar",
+    "KC=F":  "coffee",
+    "CC=F":  "cocoa",
+    "CT=F":  "cotton",
+    "OJ=F":  "orange_juice",
+
+    # Livestock
+    "LE=F":  "live_cattle",
+    "GF=F":  "feeder_cattle",
+    "HE=F":  "lean_hogs",
+
+    # Other
+    "LBR=F": "lumber",
 }
 
 
