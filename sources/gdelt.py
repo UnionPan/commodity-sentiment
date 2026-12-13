@@ -32,9 +32,9 @@ Auth
 ----
 Requires google-cloud-bigquery + Application Default Credentials with
 roles/bigquery.jobUser on YOUR project (public dataset reads are free
-permission-wise). When RUN_MODE=local, set GOOGLE_APPLICATION_CREDENTIALS
-to your service-account key. When running inside Cloud Run, the attached
-service account is used automatically.
+permission-wise). When RUN_MODE=local, run
+`gcloud auth application-default login` once. When running inside Cloud Run,
+the attached service account is used automatically.
 """
 
 from __future__ import annotations

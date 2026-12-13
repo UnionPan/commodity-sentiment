@@ -33,7 +33,7 @@ BQ_TABLE_RAW: str = os.getenv("BQ_TABLE_RAW", "raw_signals")
 BQ_TABLE_SCORES: str = os.getenv("BQ_TABLE_SCORES", "sentiment_scores")
 
 # ── GCS ───────────────────────────────────────────────────────────────────────
-GCS_BUCKET: str = os.getenv("GCS_BUCKET", "commodity-sentiment-raw")
+GCS_BUCKET: str = os.getenv("GCS_BUCKET", "commodity-sentiment-bot-raw")
 
 # ── Market data ───────────────────────────────────────────────────────────────
 CME_API_KEY: str = os.getenv("CME_API_KEY", "")

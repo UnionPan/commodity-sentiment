@@ -104,7 +104,7 @@ class TestCFTCSource:
     def test_commodity_matching_crude(self):
         from sources.cftc import CFTCSource
         src = CFTCSource()
-        assert src._match_commodity("CRUDE OIL, LIGHT SWEET - NYMEX") == "crude_oil"
+        assert src._match_commodity("CRUDE OIL, LIGHT SWEET - NYMEX") == "crude_oil_wti"
 
     def test_commodity_matching_gold(self):
         from sources.cftc import CFTCSource
@@ -114,7 +114,7 @@ class TestCFTCSource:
     def test_commodity_matching_wheat(self):
         from sources.cftc import CFTCSource
         src = CFTCSource()
-        assert src._match_commodity("WHEAT-SRW - CBOT") == "wheat"
+        assert src._match_commodity("WHEAT-SRW - CBOT") == "wheat_srw"
 
     def test_commodity_matching_unknown(self):
         from sources.cftc import CFTCSource
@@ -146,7 +146,7 @@ class TestNewsSource:
         self.src = NewsSource(feeds=[])   # no feeds; unit-test helpers only
 
     def test_detect_crude(self):
-        assert self.src._detect_commodity("crude oil inventory draw surprises") == "crude_oil"
+        assert self.src._detect_commodity("crude oil inventory draw surprises") == "crude_oil_wti"
 
     def test_detect_gold(self):
         assert self.src._detect_commodity("gold hits record high on dollar weakness") == "gold"
@@ -155,7 +155,7 @@ class TestNewsSource:
         assert self.src._detect_commodity("soybean exports surge amid china demand") == "soybeans"
 
     def test_detect_wheat(self):
-        assert self.src._detect_commodity("wheat prices rally on ukraine supply fears") == "wheat"
+        assert self.src._detect_commodity("wheat prices rally on ukraine supply fears") == "wheat_srw"
 
     def test_detect_none(self):
         assert self.src._detect_commodity("federal reserve holds rates steady") is None
